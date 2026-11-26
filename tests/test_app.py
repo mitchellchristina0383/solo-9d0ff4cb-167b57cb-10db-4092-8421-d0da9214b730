@@ -104,3 +104,78 @@ def test_demo_reset_restores_initial_state(client):
     assert d["origin_version"] == "build-1"
     assert d["proxy_version"] == "build-1"
     assert d["clock"] == 0
+
+
+FALSE_MINIMAL_RECORD = (
+    "查代理\n查代理\n换版 build-2\n查代理\n推进时钟 30\n换版 build-3\n"
+    "查代理\n查代理\n查代理\n查代理\n换版 build-4\n推进时钟 10\n查代理"
+)
+
+
+def test_api_limit_one_no_extra_replay_and_full_original_trace(client, monkeypatch):
+    import app.replay.minimize as minimize_mod
+
+    real = minimize_mod.replay_record
+    state = {"calls": 0}
+
+    def spy(*args, **kwargs):
+        state["calls"] += 1
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(minimize_mod, "replay_record", spy)
+
+    resp = client.post(
+        "/api/replay",
+        data={"record": CLASSIC, "ttl": "30", "replay_limit": "1"},
+    )
+    assert resp.status_code == 200
+    d = resp.get_json()
+    # Web 层不再为 original_trace 额外回放；整个请求只实际回放 1 次。
+    assert state["calls"] == 1
+    assert d["replays_used"] == 1
+    assert d["replay_limit"] == 1
+    assert d["remaining_budget"] == 0
+    assert d["status"] == "unverified"
+    assert d["exhausted"] is True
+    # 网页仍拿到完整原轨迹（6 步），而不是截断后的。
+    assert len(d["original_trace"]["trace"]) == len(CLASSIC.splitlines())
+    assert len(d["original_result"]["trace"]) == len(CLASSIC.splitlines())
+
+
+def test_api_replay_log_numbers_sequential_and_count_matches(client):
+    resp = client.post(
+        "/api/replay",
+        data={"record": CLASSIC, "ttl": "30", "replay_limit": "100"},
+    )
+    d = resp.get_json()
+    replay_rows = [row for row in d["log"] if row["kind"] != "结论"]
+    assert len(replay_rows) == d["replays_used"]
+    assert [row["replay_no"] for row in replay_rows] == list(
+        range(1, d["replays_used"] + 1)
+    )
+
+
+def test_api_false_minimal_scenario_is_now_verified(client):
+    resp = client.post(
+        "/api/replay",
+        data={
+            "record": FALSE_MINIMAL_RECORD,
+            "ttl": "20",
+            "replay_limit": "100",
+        },
+    )
+    assert resp.status_code == 200
+    d = resp.get_json()
+    assert d["status"] == "minimal"
+    assert d["target_pair"] == ["build-2", "build-1"]
+    assert [s["raw"] for s in d["shortest_steps"]] == [
+        "查代理",
+        "换版 build-2",
+        "查代理",
+    ]
+    # 必须真的带逐一回删核验记录，且最终两个前置操作核验均未复现。
+    checks = [row for row in d["log"] if row["kind"] == "单删核验"]
+    assert len(checks) >= 2
+    assert all(row["reproduced"] is False for row in checks[-2:])
+    # 完整原轨迹仍为全部 13 步。
+    assert len(d["original_trace"]["trace"]) == 13

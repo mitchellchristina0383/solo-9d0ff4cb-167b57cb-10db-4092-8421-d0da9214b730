@@ -71,6 +71,7 @@
   .demo-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
   .hidden { display: none; }
   .toolbar { display: flex; gap: 8px; align-items: center; margin: 6px 0 2px; }
+  tr.conclusion-row td { background: #f8fafc; color: var(--muted); font-weight: 600; }
 </style>
 </head>
 <body>
@@ -101,7 +102,7 @@
       </div>
       <label for="replay_limit">回放次数上限</label>
       <input id="replay_limit" name="replay_limit" type="number" value="100" min="1">
-      <div class="hint">含原记录首跑；每次尝试都从同一初态重新回放。</div>
+      <div class="hint">首跑、试删、逐一核验与生成报告用到的每一次实际回放都计入这同一上限，绝不会超额回放；每次都从同一初态重新回放。</div>
       <button class="primary" type="submit" id="submit-btn">从同一初态回放并缩短</button>
       <div class="hint" id="form-error" style="color:var(--red);font-weight:600;margin-top:8px;"></div>
     </form>
@@ -173,8 +174,8 @@ function traceTable(trace) {
 
 function logTable(log) {
   const rows = log.map(l => `
-    <tr>
-      <td class="mono">${l.replay_no}</td>
+    <tr class="${l.kind === "结论" ? "conclusion-row" : ""}">
+      <td class="mono">${l.kind === "结论" ? "—" : l.replay_no}</td>
       <td>${esc(l.kind)}</td>
       <td>${esc(l.note)}</td>
       <td class="mono">${l.length}</td>
@@ -200,6 +201,13 @@ function renderReport(d) {
 
   const pair = d.target_pair ? `${esc(d.target_pair[0])} ／ 代理 ${esc(d.target_pair[1])}` : "—";
   const shortestText = d.shortest_steps.map(s => s.raw).join("\n");
+  const prefixCount = Math.max(d.shortest_steps.length - 1, 0);
+  const verifyText = {
+    minimal: `已逐一实际回放核验返回记录的 ${prefixCount} 个前置操作：单独删除其中任一步，末步都无法复现目标版本对。`,
+    unverified: `未核完：上限 ${d.replay_limit} 次已实际回放 ${d.replays_used} 次，返回记录的前置操作尚未逐一核验，不能标记精简完毕。`,
+    not_reproduced: "未发现旧版，无需精简核验。",
+  }[d.status] || "";
+  const replayRows = d.log.filter(l => l.kind !== "结论");
 
   let body = `
     <div class="banner ${esc(d.status)}">${esc(bannerText)}</div>
@@ -207,8 +215,9 @@ function renderReport(d) {
       <dt>状态</dt><dd>${esc(d.status)}</dd>
       <dt>目标版本对（源站/代理）</dt><dd class="${d.status === "not_reproduced" ? "ok-ver" : "stale"}">${pair}</dd>
       <dt>初态 / TTL</dt><dd class="mono">${esc(d.initial_version)} / ${d.ttl}s</dd>
-      <dt>回放次数</dt><dd class="mono">${d.replays_used} / ${d.replay_limit}（剩余 ${d.remaining_budget}）</dd>
+      <dt>实际回放次数</dt><dd class="mono">${d.replays_used} / ${d.replay_limit}（剩余 ${d.remaining_budget}；首跑、试删、核验、报告共用此上限）</dd>
       <dt>原记录 / 最短记录步数</dt><dd class="mono">${d.original_steps.length} → ${d.shortest_steps.length}</dd>
+      <dt>精简核验</dt><dd>${esc(verifyText)}</dd>
     </dl>`;
 
   if (d.status !== "not_reproduced") {
@@ -225,8 +234,8 @@ function renderReport(d) {
         （与目标版本对${d.shortest_trace.reproduced ? "一致，复现成功" : "不一致"}）。</p>
       ${traceTable(d.shortest_trace)}
     </div></details>
-    <details><summary>原记录回放轨迹</summary><div class="body">${traceTable(d.original_trace)}</div></details>
-    <details><summary>逐次回放明细（${d.log.length} 次）</summary><div class="body">${logTable(d.log)}</div></details>`;
+    <details open><summary>原记录完整回放轨迹（${d.original_steps.length} 步，仍完整展示）</summary><div class="body">${traceTable(d.original_trace)}</div></details>
+    <details open><summary>逐次回放明细（${replayRows.length} 次实际回放${d.log.length - replayRows.length ? `，另含 ${d.log.length - replayRows.length} 条结论` : ""}）</summary><div class="body">${logTable(d.log)}</div></details>`;
 
   el.innerHTML = body;
   document.getElementById("result-empty").classList.add("hidden");

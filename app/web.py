@@ -14,7 +14,7 @@ from typing import Any, Dict
 
 from flask import Blueprint, Flask, jsonify, render_template, request
 
-from .replay import ReplayError, minimize_record, parse_record, replay_record
+from .replay import ReplayError, minimize_record, parse_record
 
 MAX_RECORD_BYTES = 64 * 1024
 DEFAULT_LIMIT = 100
@@ -80,11 +80,9 @@ def api_replay() -> Any:
     )
     payload: Dict[str, Any] = report.to_dict()
 
-    # 再单独回放一次原记录（从同一初态），供页面展示完整原轨迹。
-    original_trace = replay_record(
-        steps, ttl=ttl, initial_version=initial_version
-    )
-    payload["original_trace"] = original_trace.to_dict()
+    # 完整原轨迹直接复用 minimize 内“第 1 次实际回放”的结果，
+    # 不再额外发起一次不计入上限的回放；网页仍展示完整原轨迹。
+    payload["original_trace"] = payload.get("original_result")
     payload["ttl"] = ttl
     payload["initial_version"] = initial_version
     payload["replay_limit"] = replay_limit
